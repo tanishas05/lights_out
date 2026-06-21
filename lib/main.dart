@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'providers/theme_provider.dart';
 import 'services/sound_service.dart';
+import 'services/haptic_service.dart';
 import 'screens/home_screen.dart';
 
 void main() async {
@@ -11,7 +12,9 @@ void main() async {
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
+  // Initialise both services before the app starts.
   await SoundService().init();
+  await HapticService().init();
   runApp(
     ChangeNotifierProvider(
       create: (_) => ThemeProvider(),
@@ -51,8 +54,10 @@ class LightsOutApp extends StatelessWidget {
             backgroundColor: cfg.accentOn,
             foregroundColor: cfg.bgDeep,
             padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            textStyle:
+                const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
           ),
         ),
         useMaterial3: true,

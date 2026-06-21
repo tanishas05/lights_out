@@ -7,6 +7,10 @@ class GameModel {
   bool _isSolved = false;
   final Stopwatch _stopwatch = Stopwatch();
 
+  // Tracks time accumulated before the current stopwatch segment.
+  // Needed so undo can restore elapsed time accurately.
+  Duration _elapsedOffset = Duration.zero;
+
   GameModel({required this.gridSize}) {
     _initGrid();
     _scramble();
@@ -16,28 +20,43 @@ class GameModel {
     required this.gridSize,
     required List<List<bool>> grid,
     required this.moves,
+    required Duration elapsed,
   }) {
-    _grid = List.generate(gridSize, (r) => List.generate(gridSize, (c) => grid[r][c]));
+    _grid = List.generate(
+        gridSize, (r) => List.generate(gridSize, (c) => grid[r][c]));
+    // Restore elapsed time without the stopwatch ticking yet.
+    _elapsedOffset = elapsed;
     _checkSolved();
   }
 
   void _initGrid() {
-    _grid = List.generate(gridSize, (_) => List.generate(gridSize, (_) => false));
+    _grid =
+        List.generate(gridSize, (_) => List.generate(gridSize, (_) => false));
   }
 
+  // Iterative scramble — no recursion risk.
   void _scramble() {
     final rng = Random();
-    final count = gridSize * gridSize * 2 + rng.nextInt(gridSize * 3);
-    for (int i = 0; i < count; i++) {
-      _toggle(rng.nextInt(gridSize), rng.nextInt(gridSize));
-    }
-    if (isSolved) _scramble();
+    do {
+      _initGrid();
+      final count = gridSize * gridSize * 2 + rng.nextInt(gridSize * 3);
+      for (int i = 0; i < count; i++) {
+        _toggle(rng.nextInt(gridSize), rng.nextInt(gridSize));
+      }
+    } while (_checkSolvedBool()); // keep going if accidentally solved
     moves = 0;
     _isSolved = false;
+    _elapsedOffset = Duration.zero;
   }
 
   void _toggle(int row, int col) {
-    for (final n in [[row, col], [row-1, col], [row+1, col], [row, col-1], [row, col+1]]) {
+    for (final n in [
+      [row, col],
+      [row - 1, col],
+      [row + 1, col],
+      [row, col - 1],
+      [row, col + 1]
+    ]) {
       final r = n[0], c = n[1];
       if (r >= 0 && r < gridSize && c >= 0 && c < gridSize) {
         _grid[r][c] = !_grid[r][c];
@@ -57,18 +76,29 @@ class GameModel {
     _isSolved = _grid.every((row) => row.every((cell) => !cell));
   }
 
-  void startTimer() => _stopwatch.start();
+  bool _checkSolvedBool() {
+    return _grid.every((row) => row.every((cell) => !cell));
+  }
+
+  // Called when restoring from a fromState snapshot so timer resumes.
+  void resumeTimer() {
+    if (!_isSolved && !_stopwatch.isRunning) _stopwatch.start();
+  }
 
   void reset() {
     _stopwatch
       ..stop()
       ..reset();
+    _elapsedOffset = Duration.zero;
     _initGrid();
     _scramble();
   }
 
   bool get isSolved => _isSolved;
-  Duration get elapsed => _stopwatch.elapsed;
+
+  // Total elapsed = saved offset + current stopwatch tick.
+  Duration get elapsed => _elapsedOffset + _stopwatch.elapsed;
+
   bool cellState(int row, int col) => _grid[row][col];
 
   List<List<bool>> get gridSnapshot =>
@@ -78,12 +108,19 @@ class GameModel {
     final n = gridSize;
     final total = n * n;
 
-    final matrix = List.generate(total, (i) => List.generate(total + 1, (_) => 0));
+    final matrix =
+        List.generate(total, (i) => List.generate(total + 1, (_) => 0));
 
     for (int r = 0; r < n; r++) {
       for (int c = 0; c < n; c++) {
         final cellIdx = r * n + c;
-        for (final nb in [[r, c], [r-1, c], [r+1, c], [r, c-1], [r, c+1]]) {
+        for (final nb in [
+          [r, c],
+          [r - 1, c],
+          [r + 1, c],
+          [r, c - 1],
+          [r, c + 1]
+        ]) {
           final nr = nb[0], nc = nb[1];
           if (nr >= 0 && nr < n && nc >= 0 && nc < n) {
             matrix[nr * n + nc][cellIdx] = 1;
@@ -98,17 +135,26 @@ class GameModel {
     while (row < total && col < total) {
       int pivot = -1;
       for (int r = row; r < total; r++) {
-        if (matrix[r][col] == 1) { pivot = r; break; }
+        if (matrix[r][col] == 1) {
+          pivot = r;
+          break;
+        }
       }
-      if (pivot == -1) { col++; continue; }
-      final tmp = matrix[row]; matrix[row] = matrix[pivot]; matrix[pivot] = tmp;
+      if (pivot == -1) {
+        col++;
+        continue;
+      }
+      final tmp = matrix[row];
+      matrix[row] = matrix[pivot];
+      matrix[pivot] = tmp;
       pivotRow[col] = row;
       for (int r = 0; r < total; r++) {
         if (r != row && matrix[r][col] == 1) {
           for (int c2 = col; c2 <= total; c2++) matrix[r][c2] ^= matrix[row][c2];
         }
       }
-      row++; col++;
+      row++;
+      col++;
     }
 
     final solution = List.filled(total, 0);

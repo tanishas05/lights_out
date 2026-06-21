@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:confetti/confetti.dart';
 import 'package:provider/provider.dart';
 import '../models/game_model.dart';
 import '../providers/theme_provider.dart';
 import '../services/sound_service.dart';
+import '../services/haptic_service.dart';
 import '../widgets/game_cell.dart';
 import '../widgets/glow_button.dart';
 
@@ -16,11 +18,16 @@ class GameScreen extends StatefulWidget {
   State<GameScreen> createState() => _GameScreenState();
 }
 
-class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateMixin {
+class _GameScreenState extends State<GameScreen>
+    with SingleTickerProviderStateMixin {
   late GameModel _model;
   late ConfettiController _confetti;
   late AnimationController _solvedAnim;
-  final List<List<List<bool>>> _undoStack = [];
+
+  // Undo stack now stores grid snapshot + moves + elapsed so timer rewinds.
+  final List<({List<List<bool>> grid, int moves, Duration elapsed})>
+      _undoStack = [];
+
   int? _lastRow, _lastCol;
   ({int row, int col})? _hintCell;
   bool _showingHint = false;
@@ -31,8 +38,10 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
   void initState() {
     super.initState();
     _model = GameModel(gridSize: widget.gridSize);
-    _confetti = ConfettiController(duration: const Duration(seconds: 3));
-    _solvedAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 600));
+    _confetti =
+        ConfettiController(duration: const Duration(seconds: 3));
+    _solvedAnim = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 600));
     _uiTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _elapsed = _model.elapsed);
     });
@@ -48,18 +57,32 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
 
   void _onCellTap(int row, int col) {
     if (_model.isSolved) return;
-    _undoStack.add(_model.gridSnapshot);
+
+    // Save full state including elapsed BEFORE the tap.
+    _undoStack.add((
+      grid: _model.gridSnapshot,
+      moves: _model.moves,
+      elapsed: _model.elapsed,
+    ));
+
     final wasOn = _model.cellState(row, col);
     setState(() {
-      _lastRow = row; _lastCol = col;
-      _hintCell = null; _showingHint = false;
+      _lastRow = row;
+      _lastCol = col;
+      _hintCell = null;
+      _showingHint = false;
       _model.tap(row, col);
       _elapsed = _model.elapsed;
     });
+
+    // Haptic on every tap.
+    HapticService().tap();
     SoundService().playToggle(lightOn: !wasOn);
+
     if (_model.isSolved) {
       _confetti.play();
       _solvedAnim.forward();
+      HapticService().win();
       SoundService().playWin();
       _showWinDialog();
     }
@@ -69,10 +92,19 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
     if (_undoStack.isEmpty) return;
     final prev = _undoStack.removeLast();
     setState(() {
-      _model = GameModel.fromState(gridSize: widget.gridSize, grid: prev, moves: _model.moves - 1);
-      _model.startTimer();
-      _lastRow = null; _lastCol = null;
-      _hintCell = null; _showingHint = false;
+      // Reconstruct model WITH the saved elapsed — timer rewinds correctly.
+      _model = GameModel.fromState(
+        gridSize: widget.gridSize,
+        grid: prev.grid,
+        moves: prev.moves,
+        elapsed: prev.elapsed,
+      );
+      _model.resumeTimer();
+      _elapsed = _model.elapsed;
+      _lastRow = null;
+      _lastCol = null;
+      _hintCell = null;
+      _showingHint = false;
     });
   }
 
@@ -80,8 +112,10 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
     setState(() {
       _model = GameModel(gridSize: widget.gridSize);
       _undoStack.clear();
-      _lastRow = null; _lastCol = null;
-      _hintCell = null; _showingHint = false;
+      _lastRow = null;
+      _lastCol = null;
+      _hintCell = null;
+      _showingHint = false;
       _elapsed = Duration.zero;
     });
     _solvedAnim.reset();
@@ -89,10 +123,30 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
 
   void _toggleHint() {
     if (_showingHint) {
-      setState(() { _showingHint = false; _hintCell = null; });
+      setState(() {
+        _showingHint = false;
+        _hintCell = null;
+      });
       return;
     }
-    setState(() { _hintCell = _model.computeHint(); _showingHint = true; });
+    final hint = _model.computeHint();
+    // Show snackbar if no hint could be computed.
+    if (hint == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('No hint available for this board state.'),
+          backgroundColor:
+              context.read<ThemeProvider>().config.bgCard,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _hintCell = hint;
+      _showingHint = true;
+    });
   }
 
   Future<void> _showWinDialog() async {
@@ -107,8 +161,14 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
         gridSize: widget.gridSize,
         moves: _model.moves,
         seconds: seconds,
-        onPlayAgain: () { Navigator.pop(context); _newGame(); },
-        onMenu: () { Navigator.pop(context); Navigator.pop(context); },
+        onPlayAgain: () {
+          Navigator.pop(context);
+          _newGame();
+        },
+        onMenu: () {
+          Navigator.pop(context);
+          Navigator.pop(context);
+        },
       ),
     );
   }
@@ -124,7 +184,11 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
     final cfg = context.watch<ThemeProvider>().config;
     final w = MediaQuery.of(context).size.width;
     final spacing = widget.gridSize > 6 ? 4.0 : 6.0;
-    final cellSize = (w - 48.0 - spacing * (widget.gridSize - 1)) / widget.gridSize;
+
+    // Enforce a minimum cell size of 36px for touch accuracy.
+    final rawCellSize =
+        (w - 48.0 - spacing * (widget.gridSize - 1)) / widget.gridSize;
+    final cellSize = max(36.0, rawCellSize);
 
     return Scaffold(
       backgroundColor: cfg.bgDeep,
@@ -136,7 +200,8 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
           onPressed: () => Navigator.pop(context),
         ),
         title: Text('${widget.gridSize} × ${widget.gridSize}',
-            style: TextStyle(color: cfg.textPrimary, fontWeight: FontWeight.w700)),
+            style: TextStyle(
+                color: cfg.textPrimary, fontWeight: FontWeight.w700)),
         actions: [
           IconButton(
             icon: Icon(Icons.refresh, color: cfg.textPrimary),
@@ -155,23 +220,46 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      _Stat(label: 'MOVES', value: '${_model.moves}', color: cfg.accentOn),
-                      _Stat(label: 'TIME', value: _fmt(_elapsed), color: cfg.accentPurple),
+                      _Stat(
+                          label: 'MOVES',
+                          value: '${_model.moves}',
+                          color: cfg.accentOn),
+                      _Stat(
+                          label: 'TIME',
+                          value: _fmt(_elapsed),
+                          color: cfg.accentPurple),
                     ],
                   ),
                 ),
                 const SizedBox(height: 20),
-                _buildGrid(cellSize, spacing, cfg),
+                // Wrap grid in SingleChildScrollView so very large grids
+                // don't overflow on small screens.
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: _buildGrid(cellSize, spacing, cfg),
+                ),
                 const Spacer(),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 24),
                   child: Row(
                     children: [
-                      Expanded(child: GlowButton(label: 'UNDO', cfg: cfg, variant: GlowButtonVariant.secondary, onTap: _undoStack.isNotEmpty ? _undo : null)),
+                      Expanded(
+                          child: GlowButton(
+                              label: 'UNDO',
+                              cfg: cfg,
+                              variant: GlowButtonVariant.secondary,
+                              onTap: _undoStack.isNotEmpty ? _undo : null)),
                       const SizedBox(width: 10),
-                      Expanded(child: GlowButton(label: _showingHint ? 'HIDE' : 'HINT', cfg: cfg, variant: GlowButtonVariant.ghost, onTap: _toggleHint)),
+                      Expanded(
+                          child: GlowButton(
+                              label: _showingHint ? 'HIDE' : 'HINT',
+                              cfg: cfg,
+                              variant: GlowButtonVariant.ghost,
+                              onTap: _toggleHint)),
                       const SizedBox(width: 10),
-                      Expanded(child: GlowButton(label: 'NEW', cfg: cfg, onTap: _newGame)),
+                      Expanded(
+                          child:
+                              GlowButton(label: 'NEW', cfg: cfg, onTap: _newGame)),
                     ],
                   ),
                 ),
@@ -185,7 +273,12 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
               confettiController: _confetti,
               blastDirectionality: BlastDirectionality.explosive,
               numberOfParticles: 30,
-              colors: [cfg.accentOn, cfg.success, cfg.accentPurple, Colors.white],
+              colors: [
+                cfg.accentOn,
+                cfg.success,
+                cfg.accentPurple,
+                Colors.white
+              ],
             ),
           ),
         ],
@@ -198,23 +291,34 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        children: List.generate(widget.gridSize, (row) => Padding(
-          padding: EdgeInsets.only(bottom: row < widget.gridSize - 1 ? spacing : 0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(widget.gridSize, (col) => Padding(
-              padding: EdgeInsets.only(right: col < widget.gridSize - 1 ? spacing : 0),
-              child: GameCell(
-                size: cellSize,
-                isOn: _model.cellState(row, col),
-                isLastTapped: _lastRow == row && _lastCol == col,
-                isHint: _hintCell != null && _hintCell!.row == row && _hintCell!.col == col,
-                cfg: cfg,
-                onTap: () => _onCellTap(row, col),
-              ),
-            )),
-          ),
-        )),
+        children: List.generate(
+            widget.gridSize,
+            (row) => Padding(
+                  padding: EdgeInsets.only(
+                      bottom: row < widget.gridSize - 1 ? spacing : 0),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(
+                        widget.gridSize,
+                        (col) => Padding(
+                              padding: EdgeInsets.only(
+                                  right: col < widget.gridSize - 1
+                                      ? spacing
+                                      : 0),
+                              child: GameCell(
+                                size: cellSize,
+                                isOn: _model.cellState(row, col),
+                                isLastTapped:
+                                    _lastRow == row && _lastCol == col,
+                                isHint: _hintCell != null &&
+                                    _hintCell!.row == row &&
+                                    _hintCell!.col == col,
+                                cfg: cfg,
+                                onTap: () => _onCellTap(row, col),
+                              ),
+                            )),
+                  ),
+                )),
       ),
     );
   }
@@ -223,21 +327,33 @@ class _GameScreenState extends State<GameScreen> with SingleTickerProviderStateM
 class _Stat extends StatelessWidget {
   final String label, value;
   final Color color;
-  const _Stat({required this.label, required this.value, required this.color});
+  const _Stat(
+      {required this.label, required this.value, required this.color});
 
   @override
   Widget build(BuildContext context) => Column(
-    children: [
-      Text(label, style: TextStyle(color: color.withOpacity(0.7), fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 2)),
-      const SizedBox(height: 2),
-      AnimatedSwitcher(
-        duration: const Duration(milliseconds: 200),
-        transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
-        child: Text(value, key: ValueKey(value),
-            style: TextStyle(color: color, fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -1)),
-      ),
-    ],
-  );
+        children: [
+          Text(label,
+              style: TextStyle(
+                  color: color.withOpacity(0.7),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 2)),
+          const SizedBox(height: 2),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            transitionBuilder: (child, anim) =>
+                ScaleTransition(scale: anim, child: child),
+            child: Text(value,
+                key: ValueKey(value),
+                style: TextStyle(
+                    color: color,
+                    fontSize: 32,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1)),
+          ),
+        ],
+      );
 }
 
 class _WinDialog extends StatelessWidget {
@@ -245,38 +361,58 @@ class _WinDialog extends StatelessWidget {
   final VoidCallback onPlayAgain, onMenu;
 
   const _WinDialog({
-    required this.gridSize, required this.moves, required this.seconds,
-    required this.onPlayAgain, required this.onMenu,
+    required this.gridSize,
+    required this.moves,
+    required this.seconds,
+    required this.onPlayAgain,
+    required this.onMenu,
   });
 
-  String _fmt(int s) => '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
+  String _fmt(int s) =>
+      '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
 
   @override
   Widget build(BuildContext context) {
     final cfg = context.read<ThemeProvider>().config;
     return AlertDialog(
       backgroundColor: cfg.bgCard,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      shape:
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       title: Text('🎉 Solved!',
-          style: TextStyle(color: cfg.success, fontSize: 26, fontWeight: FontWeight.w800)),
+          style: TextStyle(
+              color: cfg.success,
+              fontSize: 26,
+              fontWeight: FontWeight.w800)),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('${gridSize}×$gridSize puzzle', style: TextStyle(color: cfg.textSecondary)),
+          Text('${gridSize}×$gridSize puzzle',
+              style: TextStyle(color: cfg.textSecondary)),
           const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
-              _Badge(label: 'MOVES', value: '$moves', color: cfg.accentOn),
-              _Badge(label: 'TIME', value: _fmt(seconds), color: cfg.accentPurple),
+              _Badge(
+                  label: 'MOVES',
+                  value: '$moves',
+                  color: cfg.accentOn),
+              _Badge(
+                  label: 'TIME',
+                  value: _fmt(seconds),
+                  color: cfg.accentPurple),
             ],
           ),
         ],
       ),
       actions: [
-        TextButton(onPressed: onMenu, child: Text('MENU', style: TextStyle(color: cfg.textSecondary))),
+        TextButton(
+            onPressed: onMenu,
+            child: Text('MENU',
+                style: TextStyle(color: cfg.textSecondary))),
         ElevatedButton(
-          style: ElevatedButton.styleFrom(backgroundColor: cfg.accentOn, foregroundColor: cfg.bgDeep),
+          style: ElevatedButton.styleFrom(
+              backgroundColor: cfg.accentOn,
+              foregroundColor: cfg.bgDeep),
           onPressed: onPlayAgain,
           child: const Text('AGAIN'),
         ),
@@ -288,13 +424,23 @@ class _WinDialog extends StatelessWidget {
 class _Badge extends StatelessWidget {
   final String label, value;
   final Color color;
-  const _Badge({required this.label, required this.value, required this.color});
+  const _Badge(
+      {required this.label, required this.value, required this.color});
 
   @override
   Widget build(BuildContext context) => Column(
-    children: [
-      Text(label, style: TextStyle(color: color.withOpacity(0.7), fontSize: 11, letterSpacing: 2, fontWeight: FontWeight.w600)),
-      Text(value, style: TextStyle(color: color, fontSize: 28, fontWeight: FontWeight.w800)),
-    ],
-  );
+        children: [
+          Text(label,
+              style: TextStyle(
+                  color: color.withOpacity(0.7),
+                  fontSize: 11,
+                  letterSpacing: 2,
+                  fontWeight: FontWeight.w600)),
+          Text(value,
+              style: TextStyle(
+                  color: color,
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800)),
+        ],
+      );
 }

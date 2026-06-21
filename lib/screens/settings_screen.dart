@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/theme_provider.dart';
 import '../services/sound_service.dart';
+import '../services/haptic_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -17,15 +17,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      _sound = prefs.getBool('sound') ?? true;
-      _vibration = prefs.getBool('vibration') ?? true;
-    });
+    // Read current values directly from the live services.
+    _sound = SoundService().enabled;
+    _vibration = HapticService().enabled;
   }
 
   @override
@@ -42,7 +36,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           icon: Icon(Icons.arrow_back_ios_new, color: cfg.textPrimary),
           onPressed: () => Navigator.pop(context),
         ),
-        title: Text('Settings', style: TextStyle(color: cfg.textPrimary, fontWeight: FontWeight.w700)),
+        title: Text('Settings',
+            style: TextStyle(
+                color: cfg.textPrimary, fontWeight: FontWeight.w700)),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
@@ -67,8 +63,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               cfg: cfg,
               onChanged: (v) async {
                 setState(() => _vibration = v);
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setBool('vibration', v);
+                // Now actually wired to the real HapticService.
+                await HapticService().setEnabled(v);
               },
             ),
             const SizedBox(height: 28),
@@ -83,32 +79,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   margin: const EdgeInsets.only(bottom: 10),
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: selected ? tc.accentOn.withOpacity(0.12) : cfg.bgCard,
+                    color: selected
+                        ? tc.accentOn.withOpacity(0.12)
+                        : cfg.bgCard,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: selected ? tc.accentOn : Colors.transparent, width: 2),
+                    border: Border.all(
+                        color: selected ? tc.accentOn : Colors.transparent,
+                        width: 2),
                   ),
                   child: Row(
                     children: [
                       Text(tc.emoji, style: const TextStyle(fontSize: 24)),
                       const SizedBox(width: 14),
-                      Expanded(child: Text(tc.name, style: TextStyle(
-                        color: selected ? tc.accentOn : cfg.textPrimary,
-                        fontWeight: FontWeight.w700, fontSize: 16,
-                      ))),
+                      Expanded(
+                          child: Text(tc.name,
+                              style: TextStyle(
+                                color: selected
+                                    ? tc.accentOn
+                                    : cfg.textPrimary,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 16,
+                              ))),
                       Row(
-                        children: [tc.bgDeep, tc.accentOn, tc.accentPurple].map((c) => Container(
-                          width: 16, height: 16,
-                          margin: const EdgeInsets.only(left: 4),
-                          decoration: BoxDecoration(
-                            color: c, shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white24, width: 0.5),
-                          ),
-                        )).toList(),
+                        children: [tc.bgDeep, tc.accentOn, tc.accentPurple]
+                            .map((c) => Container(
+                                  width: 16,
+                                  height: 16,
+                                  margin: const EdgeInsets.only(left: 4),
+                                  decoration: BoxDecoration(
+                                    color: c,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                        color: Colors.white24, width: 0.5),
+                                  ),
+                                ))
+                            .toList(),
                       ),
                       if (selected)
                         Padding(
                           padding: const EdgeInsets.only(left: 10),
-                          child: Icon(Icons.check_circle, color: tc.accentOn, size: 20),
+                          child: Icon(Icons.check_circle,
+                              color: tc.accentOn, size: 20),
                         ),
                     ],
                   ),
@@ -132,12 +143,15 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: Text(label, style: TextStyle(
-      color: cfg.textSecondary, fontSize: 11,
-      fontWeight: FontWeight.w700, letterSpacing: 2,
-    )),
-  );
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Text(label,
+            style: TextStyle(
+              color: cfg.textSecondary,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 2,
+            )),
+      );
 }
 
 class _Toggle extends StatelessWidget {
@@ -146,26 +160,42 @@ class _Toggle extends StatelessWidget {
   final ThemeConfig cfg;
   final ValueChanged<bool> onChanged;
 
-  const _Toggle({required this.title, required this.subtitle, required this.value, required this.cfg, required this.onChanged});
+  const _Toggle({
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.cfg,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(bottom: 10),
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-    decoration: BoxDecoration(color: cfg.bgCard, borderRadius: BorderRadius.circular(12)),
-    child: Row(
-      children: [
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title, style: TextStyle(color: cfg.textPrimary, fontWeight: FontWeight.w600)),
-          Text(subtitle, style: TextStyle(color: cfg.textSecondary, fontSize: 12)),
-        ])),
-        Switch(
-          value: value, onChanged: onChanged,
-          activeColor: cfg.accentOn,
-          inactiveThumbColor: cfg.textSecondary,
-          inactiveTrackColor: cfg.bgSurface,
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+            color: cfg.bgCard, borderRadius: BorderRadius.circular(12)),
+        child: Row(
+          children: [
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text(title,
+                      style: TextStyle(
+                          color: cfg.textPrimary,
+                          fontWeight: FontWeight.w600)),
+                  Text(subtitle,
+                      style:
+                          TextStyle(color: cfg.textSecondary, fontSize: 12)),
+                ])),
+            Switch(
+              value: value,
+              onChanged: onChanged,
+              activeColor: cfg.accentOn,
+              inactiveThumbColor: cfg.textSecondary,
+              inactiveTrackColor: cfg.bgSurface,
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 }
