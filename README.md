@@ -9,7 +9,7 @@ A complete implementation of the classic **Lights Out** puzzle game, built with 
 - **Undo** — unlimited undo moves
 - **Move counter** — track how efficiently you solve it
 - **Win celebration** — confetti + win dialog
-- **Settings** — sound, vibration, highlight toggles (persisted)
+- **Settings** — highlight toggles (persisted)
 - **Dark theme** — glowing yellow lights on deep background
 
 

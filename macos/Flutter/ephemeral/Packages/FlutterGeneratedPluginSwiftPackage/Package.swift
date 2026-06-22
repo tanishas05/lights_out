@@ -15,7 +15,6 @@ let package = Package(
         .library(name: "FlutterGeneratedPluginSwiftPackage", type: .static, targets: ["FlutterGeneratedPluginSwiftPackage"])
     ],
     dependencies: [
-        .package(name: "audioplayers_darwin", path: "../.packages/audioplayers_darwin-6.4.0"),
         .package(name: "shared_preferences_foundation", path: "../.packages/shared_preferences_foundation-2.5.6"),
         .package(name: "FlutterFramework", path: "../.packages/FlutterFramework")
     ],
@@ -23,7 +22,6 @@ let package = Package(
         .target(
             name: "FlutterGeneratedPluginSwiftPackage",
             dependencies: [
-                .product(name: "audioplayers-darwin", package: "audioplayers_darwin"),
                 .product(name: "shared-preferences-foundation", package: "shared_preferences_foundation"),
                 .product(name: "FlutterFramework", package: "FlutterFramework")
             ]
