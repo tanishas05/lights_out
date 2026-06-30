@@ -121,7 +121,6 @@ class GameModel {
   // given grid and reduces it to row-echelon form in place. Shared by
   // computeHint() (which reads off a solution) and isSolvable() (which only
   // needs to check the reduced system for a contradiction).
-  //
   // Returns the pivot column -> row map; pivotRow[c] == -1 means column c
   // has no pivot (a free variable).
   static List<int> _reduce(List<List<int>> matrix, int n) {

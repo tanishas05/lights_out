@@ -108,6 +108,99 @@ class _GameScreenState extends State<GameScreen>
     _solvedAnim.reset();
   }
 
+  void _checkSolvable() {
+    final solvable = _model.currentGridIsSolvable;
+    final cfg = context.read<ThemeProvider>().config;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(solvable
+            ? 'This board is solvable ✅'
+            : 'This board is NOT solvable ❌'),
+        backgroundColor: solvable ? cfg.success : Colors.redAccent,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _openCustomGridDialog() async {
+    final n = widget.gridSize;
+    final cfg = context.read<ThemeProvider>().config;
+    final custom = List.generate(n, (_) => List.generate(n, (_) => false));
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              backgroundColor: cfg.bgCard,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              title: Text('Build Your Own Grid',
+                  style: TextStyle(color: cfg.textPrimary, fontWeight: FontWeight.w700)),
+              content: SizedBox(
+                width: double.maxFinite,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Tap cells to toggle them ON, then load.',
+                        style: TextStyle(color: cfg.textSecondary, fontSize: 13)),
+                    const SizedBox(height: 16),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: List.generate(n, (row) => Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(n, (col) => Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: GameCell(
+                              size: 32,
+                              isOn: custom[row][col],
+                              isLastTapped: false,
+                              isHint: false,
+                              cfg: cfg,
+                              onTap: () => setDialogState(
+                                  () => custom[row][col] = !custom[row][col]),
+                            ),
+                          )),
+                        ),
+                      )),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: Text('CANCEL', style: TextStyle(color: cfg.textSecondary)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: cfg.accentOn, foregroundColor: cfg.bgDeep),
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('LOAD'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (result == true) {
+      setState(() {
+        _model = GameModel.fromGrid(gridSize: n, grid: custom);
+        _undoStack.clear();
+        _lastRow = null;
+        _lastCol = null;
+        _hintCell = null;
+        _showingHint = false;
+        _elapsed = _model.elapsed;
+      });
+    }
+  }
+
   void _toggleHint() {
     if (_showingHint) {
       setState(() {
@@ -178,6 +271,16 @@ class _GameScreenState extends State<GameScreen>
         title: Text('${widget.gridSize} × ${widget.gridSize}',
             style: TextStyle(color: cfg.textPrimary, fontWeight: FontWeight.w700)),
         actions: [
+          IconButton(
+            icon: Icon(Icons.fact_check_outlined, color: cfg.textPrimary),
+            tooltip: 'Check solvability',
+            onPressed: _checkSolvable,
+          ),
+          IconButton(
+            icon: Icon(Icons.edit_outlined, color: cfg.textPrimary),
+            tooltip: 'Build custom grid',
+            onPressed: _openCustomGridDialog,
+          ),
           IconButton(
             icon: Icon(Icons.refresh, color: cfg.textPrimary),
             onPressed: _newGame,
