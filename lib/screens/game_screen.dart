@@ -353,3 +353,11 @@ class _Badge extends StatelessWidget {
     ],
   );
 }
+
+
+//lib/screens/game_screen.dart — UI wiring (no game logic of its own)
+
+//_onCellTap pushes a snapshot to _undoStack before mutating, then calls _model.tap(row, col). On solve, triggers confetti + win dialog.
+//_undo pops the stack and rebuilds the model via GameModel.fromState(...), then calls resumeTimer().
+//_toggleHint calls _model.computeHint() and just highlights the returned cell; if computeHint() returns null (already solved/no pivot found), it shows a snackbar.
+//_newGame just creates a fresh GameModel

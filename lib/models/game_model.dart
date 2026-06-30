@@ -29,6 +29,19 @@ class GameModel {
     _checkSolved();
   }
 
+  // Lets a caller hand the model an arbitrary starting configuration
+  // (e.g. typed in by a user) instead of generating one via _scramble().
+  GameModel.fromGrid({
+    required this.gridSize,
+    required List<List<bool>> grid,
+  }) {
+    _grid = List.generate(
+        gridSize, (r) => List.generate(gridSize, (c) => grid[r][c]));
+    moves = 0;
+    _elapsedOffset = Duration.zero;
+    _checkSolved();
+  }
+
   void _initGrid() {
     _grid =
         List.generate(gridSize, (_) => List.generate(gridSize, (_) => false));
@@ -104,32 +117,15 @@ class GameModel {
   List<List<bool>> get gridSnapshot =>
       List.generate(gridSize, (r) => List.generate(gridSize, (c) => _grid[r][c]));
 
-  ({int row, int col})? computeHint() {
-    final n = gridSize;
+  // Builds the augmented [toggle matrix | target vector] over GF(2) for a
+  // given grid and reduces it to row-echelon form in place. Shared by
+  // computeHint() (which reads off a solution) and isSolvable() (which only
+  // needs to check the reduced system for a contradiction).
+  //
+  // Returns the pivot column -> row map; pivotRow[c] == -1 means column c
+  // has no pivot (a free variable).
+  static List<int> _reduce(List<List<int>> matrix, int n) {
     final total = n * n;
-
-    final matrix =
-        List.generate(total, (i) => List.generate(total + 1, (_) => 0));
-
-    for (int r = 0; r < n; r++) {
-      for (int c = 0; c < n; c++) {
-        final cellIdx = r * n + c;
-        for (final nb in [
-          [r, c],
-          [r - 1, c],
-          [r + 1, c],
-          [r, c - 1],
-          [r, c + 1]
-        ]) {
-          final nr = nb[0], nc = nb[1];
-          if (nr >= 0 && nr < n && nc >= 0 && nc < n) {
-            matrix[nr * n + nc][cellIdx] = 1;
-          }
-        }
-        matrix[cellIdx][total] = _grid[r][c] ? 1 : 0;
-      }
-    }
-
     final pivotRow = List.filled(total, -1);
     int col = 0, row = 0;
     while (row < total && col < total) {
@@ -156,6 +152,40 @@ class GameModel {
       row++;
       col++;
     }
+    return pivotRow;
+  }
+
+  static List<List<int>> _toggleMatrix(List<List<bool>> grid, int n) {
+    final total = n * n;
+    final matrix =
+        List.generate(total, (i) => List.generate(total + 1, (_) => 0));
+
+    for (int r = 0; r < n; r++) {
+      for (int c = 0; c < n; c++) {
+        final cellIdx = r * n + c;
+        for (final nb in [
+          [r, c],
+          [r - 1, c],
+          [r + 1, c],
+          [r, c - 1],
+          [r, c + 1]
+        ]) {
+          final nr = nb[0], nc = nb[1];
+          if (nr >= 0 && nr < n && nc >= 0 && nc < n) {
+            matrix[nr * n + nc][cellIdx] = 1;
+          }
+        }
+        matrix[cellIdx][total] = grid[r][c] ? 1 : 0;
+      }
+    }
+    return matrix;
+  }
+
+  ({int row, int col})? computeHint() {
+    final n = gridSize;
+    final total = n * n;
+    final matrix = _toggleMatrix(_grid, n);
+    final pivotRow = _reduce(matrix, n);
 
     final solution = List.filled(total, 0);
     for (int c2 = total - 1; c2 >= 0; c2--) {
@@ -173,4 +203,26 @@ class GameModel {
     }
     return null;
   }
+
+  // Whether a given starting grid (NOT necessarily this instance's _grid)
+  // can be solved at all. After Gaussian elimination over GF(2), the system
+  // is inconsistent — and the puzzle unsolvable — iff some row has an
+  // all-zero coefficient part but a 1 on the augmented (target) side. That
+  // can only happen on rows past the last pivot, since every pivot row's
+  // own coefficient column is 1 by construction.
+  static bool isSolvable(List<List<bool>> grid, int gridSize) {
+    final n = gridSize;
+    final total = n * n;
+    final matrix = _toggleMatrix(grid, n);
+    _reduce(matrix, n);
+
+    for (int r = 0; r < total; r++) {
+      final allZero = matrix[r].sublist(0, total).every((v) => v == 0);
+      if (allZero && matrix[r][total] == 1) return false;
+    }
+    return true;
+  }
+
+  // Convenience instance method: is the model's current grid solvable?
+  bool get currentGridIsSolvable => isSolvable(_grid, gridSize);
 }
